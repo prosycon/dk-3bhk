@@ -1,0 +1,119 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>10 Relay Control</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Arial;background:#0f172a;color:#fff}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:#020617;position:sticky;top:0;z-index:10}
+header h1{font-size:19px;margin:0}header p{margin:2px 0 0;color:#94a3b8;font-size:12px}
+.btn{border:0;border-radius:12px;padding:12px 14px;font-weight:700;cursor:pointer;color:#fff}
+.green{background:#16a34a}.red{background:#dc2626}.dark{background:#334155}.blue{background:#2563eb}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px}
+.card{background:#1e293b;border-radius:16px;padding:14px;min-height:128px;display:flex;flex-direction:column;justify-content:space-between}
+.card.on{outline:2px solid #22c55e}.card h3{margin:0 0 4px;font-size:16px;word-break:break-word}.pill{font-size:12px;font-weight:700;padding:4px 8px;border-radius:999px;display:inline-block}.pill.on{background:#14532d;color:#4ade80}.pill.off{background:#334155;color:#cbd5e1}
+.switch{position:relative;width:64px;height:34px;appearance:none;background:#475569;border-radius:999px;outline:none;cursor:pointer}.switch:checked{background:#22c55e}.switch::after{content:"";position:absolute;top:3px;left:3px;width:28px;height:28px;background:#fff;border-radius:50%;transition:.15s}.switch:checked::after{left:33px}
+.row{display:flex;gap:10px;padding:0 14px}.row .btn{flex:1}
+.panel{padding:16px}.field{margin:12px 0}.field label{font-size:13px;color:#cbd5e1;display:block;margin-bottom:6px}
+input,select,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
+.relay-edit{background:#1e293b;border-radius:14px;padding:12px;margin:10px 0}.relay-edit h4{margin:0 0 8px}
+pre{background:#020617;padding:12px;border-radius:10px;overflow:auto;font-size:11px;white-space:pre-wrap}
+#service,#pwdBox{display:none}.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#fff;color:#000;padding:10px 14px;border-radius:999px;font-weight:700;z-index:99;display:none;white-space:nowrap}
+.log{font-size:12px;color:#cbd5e1;background:#1e293b;border-radius:10px;padding:10px;white-space:pre-wrap}
+.small{font-size:12px;color:#94a3b8;text-align:center;padding:8px}
+</style></head><body>
+<header><div><h1>⚡ 10 Relay Control</h1><p id="statusLine">ESP-01 • 10 Relays</p></div><button class="btn dark" onclick="openService()">⚙ Service</button></header>
+
+<div id="main">
+<div class="row" style="margin-top:12px"><button class="btn green" onclick="allRelays(true)">ALL ON</button><button class="btn red" onclick="allRelays(false)">ALL OFF</button></div>
+<div class="grid" id="grid"></div>
+<div class="small" id="demoNote"></div>
+</div>
+
+<div id="pwdBox" class="panel"><h2>Service — Enter Password</h2><p class="small" style="text-align:left">Default password: <b>1234</b> — change it in Service.</p>
+<div class="field"><label>Password</label><input id="pwdInput" type="password" inputmode="numeric" placeholder="Enter service password"></div>
+<button class="btn blue" style="width:100%" onclick="checkPwd()">Unlock Service</button>
+<button class="btn dark" style="width:100%;margin-top:10px" onclick="backToMain()">Cancel</button><p id="pwdErr" style="color:#f87171"></p></div>
+
+<div id="service" class="panel">
+<div style="display:flex;justify-content:space-between;align-items:center"><h2>Service Screen</h2><button class="btn dark" onclick="lockService()">🔒 Lock</button></div>
+
+<h3>1. Relay Names, IPs & Paths</h3><p class="small" style="text-align:left">Rename here — names update on main screen. Each relay is one ESP-01 module.</p>
+<div id="editList"></div>
+<button class="btn green" style="width:100%" onclick="saveService()">💾 Save All Settings</button>
+
+<h3 style="margin-top:24px">2. App Settings</h3>
+<div class="field"><label><input type="checkbox" id="demoChk" style="width:auto"> Demo Mode (no real network call — for testing UI)</label></div>
+<div class="field"><label>Change Service Password — Current</label><input id="curPwd" type="password"></div>
+<div class="field"><label>New Password</label><input id="newPwd" type="password"></div>
+<div class="field"><label>Confirm New Password</label><input id="newPwd2" type="password"></div>
+<button class="btn blue" style="width:100%" onclick="changePwd()">Change Password</button>
+<button class="btn dark" style="width:100%;margin-top:10px" onclick="resetDefaults()">Reset to Defaults</button>
+
+<h3 style="margin-top:24px">3. ESP8266 Firmware (ESP-01)</h3>
+<p class="small" style="text-align:left">Flash this into EACH module, changing STATIC_IP per module (101..110). Relay on GPIO0, LOW = ON for these modules.</p>
+<pre id="fw">// ESP-01 1-Channel Relay — flash per module, change IP
+#include &lt;ESP8266WiFi.h&gt;
+#include &lt;ESP8266WebServer.h&gt;
+const char* ssid="YOUR_WIFI_NAME";
+const char* pass="YOUR_WIFI_PASSWORD";
+IPAddress ip(192,168,1,101); // CHANGE: 101..110 per relay
+IPAddress gw(192,168,1,1);
+IPAddress sn(255,255,255,0);
+ESP8266WebServer server(80);
+void setup(){ pinMode(0,OUTPUT); digitalWrite(0,HIGH); // HIGH=OFF
+ WiFi.config(ip,gw,sn); WiFi.begin(ssid,pass);
+ while(WiFi.status()!=WL_CONNECTED) delay(500);
+ server.on("/relay/on",[]{digitalWrite(0,LOW); server.send(200,"text/plain","ON");});
+ server.on("/relay/off",[]{digitalWrite(0,HIGH); server.send(200,"text/plain","OFF");});
+ server.on("/on",[]{digitalWrite(0,LOW); server.send(200,"text/plain","ON");});
+ server.on("/off",[]{digitalWrite(0,HIGH); server.send(200,"text/plain","OFF");});
+ server.on("/status",[]{server.send(200,"text/plain",digitalRead(0)==LOW?"ON":"OFF");});
+ server.begin(); }
+void loop(){ server.handleClient(); }</pre>
+<button class="btn dark" style="width:100%" onclick="copyFw()">Copy Firmware Code</button>
+
+<h3 style="margin-top:24px">4. Activity Log</h3><div class="log" id="logBox">No actions yet.</div>
+<button class="btn dark" style="width:100%;margin-top:14px" onclick="backToMain()">← Back to Control</button>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+let S = JSON.parse(localStorage.getItem('relay10')||'null');
+if(!S){ S={password:'1234',demo:true,relays:Array.from({length:10},(_,i)=>({name:'Relay '+(i+1),ip:'192.168.1.'+(101+i),on:'/relay/on',off:'/relay/off',mode:'HTTP GET'}))}; save(); }
+let state=Array(10).fill(false), log=[];
+function save(){ localStorage.setItem('relay10',JSON.stringify(S)); }
+function toast(m){ let t=document.getElementById('toast'); t.textContent=m; t.style.display='block'; setTimeout(()=>t.style.display='none',1800); }
+function addLog(m){ log.unshift(new Date().toLocaleTimeString()+' — '+m); log=log.slice(0,20); document.getElementById('logBox').textContent=log.join('\n'); }
+function render(){
+ let g=document.getElementById('grid'); g.innerHTML='';
+ S.relays.forEach((r,i)=>{ let d=document.createElement('div'); d.className='card'+(state[i]?' on':'');
+  d.innerHTML=`<div><h3>${r.name}</h3><span class="pill ${state[i]?'on':'off'}">${state[i]?'● ON':'○ OFF'}</span></div><input type="checkbox" class="switch" ${state[i]?'checked':''} onchange="toggle(${i},this.checked)">`;
+  g.appendChild(d); });
+ document.getElementById('demoNote').textContent = S.demo ? 'DEMO MODE — turn off in Service for live control' : 'LIVE MODE — sending to '+S.relays[0].ip+' …';
+ document.getElementById('demoChk').checked=S.demo;
+}
+async function toggle(i,on){
+ state[i]=on; render(); let r=S.relays[i];
+ addLog(r.name+' → '+(on?'ON':'OFF')+' ('+r.ip+')');
+ if(S.demo){ toast(r.name+' '+(on?'ON':'OFF')+' (Demo)'); return; }
+ try{ await fetch('http://'+r.ip+(on?r.on:r.off),{mode:'no-cors'}); toast(r.name+' '+(on?'ON':'OFF')+' sent'); }
+ catch(e){ toast(r.name+' — could not reach '+r.ip); }
+}
+async function allRelays(on){ for(let i=0;i<10;i++){ state[i]=on; } render(); addLog('ALL '+(on?'ON':'OFF'));
+ if(S.demo){ toast('All '+(on?'ON':'OFF')+' (Demo)'); return; }
+ for(let i=0;i<10;i++){ let r=S.relays[i]; try{ await fetch('http://'+r.ip+(on?r.on:r.off),{mode:'no-cors'}); }catch(e){} } toast('All '+(on?'ON':'OFF')+' sent'); }
+function openService(){ document.getElementById('main').style.display='none'; document.getElementById('service').style.display='none'; document.getElementById('pwdBox').style.display='block'; document.getElementById('pwdErr').textContent=''; document.getElementById('pwdInput').value=''; }
+function backToMain(){ document.getElementById('main').style.display='block'; document.getElementById('pwdBox').style.display='none'; document.getElementById('service').style.display='none'; render(); }
+function lockService(){ backToMain(); toast('Service locked'); }
+function checkPwd(){ if(document.getElementById('pwdInput').value===S.password){ document.getElementById('pwdBox').style.display='none'; document.getElementById('service').style.display='block'; buildEdit(); } else document.getElementById('pwdErr').textContent='Wrong password'; }
+function buildEdit(){ let el=document.getElementById('editList'); el.innerHTML='';
+ S.relays.forEach((r,i)=>{ el.innerHTML+=`<div class="relay-edit"><h4>Relay ${i+1}</h4>
+ <div class="field"><label>Name (shows on main screen)</label><input id="n${i}" value="${r.name}"></div>
+ <div class="field"><label>IP Address</label><input id="ip${i}" value="${r.ip}"></div>
+ <div class="field"><label>ON Path</label><input id="on${i}" value="${r.on}"></div>
+ <div class="field"><label>OFF Path</label><input id="off${i}" value="${r.off}"></div></div>`; }); }
+function saveService(){ S.relays.forEach((r,i)=>{ r.name=document.getElementById('n'+i).value||r.name; r.ip=document.getElementById('ip'+i).value||r.ip; r.on=document.getElementById('on'+i).value||r.on; r.off=document.getElementById('off'+i).value||r.off; });
+ S.demo=document.getElementById('demoChk').checked; save(); render(); toast('Saved — names updated'); addLog('Service settings saved'); }
+function changePwd(){ let c=document.getElementById('curPwd').value, n=document.getElementById('newPwd').value, n2=document.getElementById('newPwd2').value;
+ if(c!==S.password) return toast('Current password wrong'); if(!n) return toast('Enter new password'); if(n!==n2) return toast('New passwords do not match');
+ S.password=n; save(); toast('Password changed'); }
+function resetDefaults(){ if(!confirm('Reset all names/IPs/password?')) return; localStorage.removeItem('relay10'); location.reload(); }
+function copyFw(){ navigator.clipboard.writeText(document.getElementById('fw').innerText).then(()=>toast('Firmware copied')); }
+render();
+</script></body></html>
